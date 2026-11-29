@@ -1,9 +1,4 @@
-<!doctype html>
-<html lang="ko">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>구역 압축 퍼즐</title>
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"><title>구역 압축 퍼즐</title>
 <meta name="theme-color" content="#1a2030">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -90,9 +85,7 @@ body {
   #rotate { display: grid; }
 }
 @media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
-</style>
-</head>
-<body>
+</style></head><body>
 
 <canvas id="game" aria-label="퍼즐 판"></canvas>
 
@@ -232,6 +225,34 @@ function loadNumber(key, def) {
 }
 function saveNumber(key, v) { try { localStorage.setItem('zonePuzzle.' + key, String(v)); } catch (e) { /* 저장 불가 환경은 무시 */ } }
 
+/* ---------- 이어 하기(저장/복원) ----------
+   판·손패·점수 등을 JSON 글자로 바꿔 localStorage 에 넣어 두고, 페이지를 다시 열면 그대로 꺼내 쓴다.
+   게임 상태가 전부 '평범한 데이터'(숫자·배열·객체)라서 JSON.stringify / JSON.parse 만으로 저장·복원이 된다.
+   무늬 나무 안의 _count(압축칸 수를 세어 둔 캐시)는 다시 계산할 수 있으므로 저장하지 않는다.
+   저장 형식이 바뀌면 v 를 올려서, 예전 형식 저장은 무시하고 새 게임으로 시작한다. */
+const SAVE_KEY = 'zonePuzzle.save', SAVE_VERSION = 1;
+function saveGame() {
+  if (gameOver) return;
+  try {
+    const data = { v: SAVE_VERSION, board, hand, score, nextPid, nextSeed, deepest };
+    localStorage.setItem(SAVE_KEY, JSON.stringify(data, (k, val) => k === '_count' ? undefined : val));
+  } catch (e) { /* 저장 공간이 없거나 막힌 환경이면 이어 하기만 안 될 뿐 게임은 그대로 */ }
+}
+function clearSave() { try { localStorage.removeItem(SAVE_KEY); } catch (e) {} }
+function loadGame() {
+  let data;
+  try { data = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { return false; }
+  if (!data || data.v !== SAVE_VERSION || !Array.isArray(data.board) || data.board.length !== N || !Array.isArray(data.hand)) return false;
+  board = data.board; hand = data.hand; score = data.score | 0;
+  nextPid = data.nextPid | 0; nextSeed = data.nextSeed | 0; deepest = data.deepest || null;
+  gameOver = false; busy = false; anims.length = 0; popups.length = 0; zoom = null;
+  handPopT = performance.now(); skipPopSlot = -1;
+  updateScoreUI();
+  if (!hand.some(Boolean)) { endTurn(); return true; }               // 혹시 빈 손패로 저장됐으면 턴을 넘겨 리필
+  if (!hand.some(p => p && fitsAnywhere(p))) triggerGameOver();       // 저장된 판이 이미 막힌 상태면 게임 끝
+  return true;
+}
+
 function newGame() {
   board = Array.from({ length: N }, () => Array(N).fill(null));
   score = 0; nextPid = 1; nextSeed = 1; gameOver = false; busy = false;
@@ -241,6 +262,7 @@ function newGame() {
   updateScoreUI();
   document.getElementById('overGame').hidden = true;
   if (!hand.some(p => p && fitsAnywhere(p))) triggerGameOver();   // 이론상 불가능하지만 규칙대로 확인
+  if (!gameOver) saveGame();
 }
 
 /* 시작 배치(튜토리얼 대신): 가운데 5번 구역에 8칸을 미리 깔고 정가운데만 비워 둔다.
@@ -295,6 +317,7 @@ function placePiece(slot, r0, c0) {
   try { navigator.vibrate && navigator.vibrate(8); } catch (e) {}
   clearFullLines();          // 가로·세로 줄은 조각을 놓을 때마다 바로 판정 (구역 압축은 턴 끝에만)
   afterPlace();
+  saveGame();                // 한 수 둘 때마다 저장(턴이 끝났다면 압축·리필된 상태까지 이미 반영됨)
 }
 
 /* 줄 즉시 제거: 꽉 찬 가로/세로 줄을 '먼저 모두 찾고' 나서 한꺼번에 비운다.
@@ -434,6 +457,7 @@ function finishRefill(compressedSlot) {
   busy = false;
   handPopT = performance.now(); skipPopSlot = compressedSlot;
   if (!hand.some(p => p && fitsAnywhere(p))) triggerGameOver();
+  else saveGame();           // 리필까지 끝난 새 턴 상태 저장
 }
 
 function addScore(n) {
@@ -447,6 +471,7 @@ let bestDepth = loadNumber('bestDepth', 0);     // 모든 판을 통틀어 가�
 let startBestDepth = bestDepth;                 // 이번 판 시작 때의 기록(게임오버 때 '갱신!' 판단용)
 function triggerGameOver() {
   gameOver = true;
+  clearSave();               // 끝난 판은 이어 할 게 없으니 저장을 지운다
   Sfx.over();
   const isNew = score > 0 && score >= best && score > startBest;
   setTimeout(() => {
@@ -948,13 +973,12 @@ window.addEventListener('resize', layout);
 readTheme();
 layout();
 renderSoundBtn();
-newGame();
+if (!loadGame()) newGame();     // 저장된 판이 있으면 이어 하고, 없으면 새 게임
 requestAnimationFrame(frame);
 
 // 테스트용 훅(게임 진행에는 영향 없음)
 window.__game = { get board() { return board; }, get hand() { return hand; }, set hand(h) { hand = h; }, get score() { return score; },
-  SHAPES, makePiece, placePiece, collectCompression, isZoneFull, fitsAnywhere, endTurn, get busy() { return busy; }, get gameOver() { return gameOver; },
+  SHAPES, makePiece, placePiece, collectCompression, isZoneFull, fitsAnywhere, endTurn, triggerGameOver, get deepest() { return deepest; }, get busy() { return busy; }, get gameOver() { return gameOver; },
   geom: () => ({ cell, boardX, boardY, handY, handH, slotW }) };
 </script>
-</body>
-</html>
+</body></html>
