@@ -17,6 +17,8 @@
   --fg: #eef1f8;        /* 글자 */
   --muted: #8f9ab3;     /* 보조 글자 */
   --accent: #f2c46d;    /* 강조(점수, 압축 대기 테두리) */
+  --hint-line: #ffffff; /* 미리보기: 지워질 가로·세로 줄(옅은 흰 막) */
+  --hint-zone: #b8a6f2; /* 미리보기: 압축될 구역 테두리(옅은 라벤더) */
   --font-display: "Jua", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
   --font-body: system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
 }
@@ -496,7 +498,7 @@ let W, H, cell, boardX, boardY, handY, handH, slotW;
 const theme = {};
 function readTheme() {
   const cs = getComputedStyle(document.documentElement);
-  for (const k of ['board', 'zone-a', 'zone-b', 'slot', 'line', 'fg', 'muted', 'accent']) theme[k] = cs.getPropertyValue('--' + k).trim();
+  for (const k of ['board', 'zone-a', 'zone-b', 'slot', 'line', 'fg', 'muted', 'accent', 'hint-line', 'hint-zone']) theme[k] = cs.getPropertyValue('--' + k).trim();
 }
 
 // 화면 크기에 맞춰 칸 크기 계산. 판 9칸 + 손패 영역 약 4칸 높이가 들어가도록.
@@ -698,23 +700,28 @@ function drawDrag(now) {
   if (!drag) return;
   const g = dragGeometry(), p = drag.piece;
   if (g.ok) {
-    // 미리보기: 놓일 자리에 반투명 조각 + 이 수로 꽉 차게 될 구역 강조
+    // 미리보기: 놓일 자리에 반투명 조각 + 이 수로 꽉 차게 될 줄·구역 표시
+    // 줄(바로 지워짐) = 옅은 흰 막으로 덮기, 구역(턴 끝에 압축) = 칸은 그대로 두고 테두리만 라벤더 선.
+    // 하나는 '면', 하나는 '선'이라 같은 칸에서 겹쳐도 서로 가리지 않는다. 줄 막을 먼저, 구역 선을 위에 그린다.
     const filled = new Set();
     p.cells.forEach(({ r, c }) => filled.add((g.r0 + r) * N + (g.c0 + c)));
+    const willFill = cells => cells.every(([r, c]) => board[r][c] || filled.has(r * N + c));
+    ctx.save();
+    ctx.fillStyle = theme['hint-line']; ctx.globalAlpha = 0.17;
+    for (const type of ['row', 'col']) for (let i = 0; i < N; i++) {
+      if (isLineFull(type, i) || !willFill(lineCells(type, i))) continue;
+      const rc = lineRect(type, i);
+      ctx.fillRect(rc.x, rc.y, rc.w, rc.h);   // 가로·세로가 교차하는 칸은 두 번 덮여 살짝 더 밝아진다(자연스러운 표시)
+    }
+    ctx.strokeStyle = theme['hint-zone']; ctx.globalAlpha = 0.8; ctx.lineWidth = Math.max(2, cell * 0.07);
+    const inset = ctx.lineWidth / 2 + 1;     // 선이 구역 안쪽에 들어오게 살짝 들여서 옆 구역과 안 겹치게
     for (let z = 0; z < 9; z++) {
-      if (isZoneFull(z)) continue;
-      if (zoneCells(z).every(([r, c]) => board[r][c] || filled.has(r * N + c))) {
-        const zx = boardX + (z % 3) * 3 * cell, zy = boardY + Math.floor(z / 3) * 3 * cell;
-        ctx.fillStyle = theme.accent; ctx.globalAlpha = 0.16; ctx.fillRect(zx, zy, cell * 3, cell * 3); ctx.globalAlpha = 1;
-      }
+      if (isZoneFull(z) || !willFill(zoneCells(z))) continue;
+      const zx = boardX + (z % 3) * 3 * cell, zy = boardY + Math.floor(z / 3) * 3 * cell;
+      roundRect(zx + inset, zy + inset, cell * 3 - inset * 2, cell * 3 - inset * 2, cell * 0.18);
+      ctx.stroke();
     }
-    for (const type of ['row', 'col']) for (let i = 0; i < N; i++) {   // 이 수로 꽉 차게 될 줄도 강조
-      if (isLineFull(type, i)) continue;
-      if (lineCells(type, i).every(([r, c]) => board[r][c] || filled.has(r * N + c))) {
-        const rc = lineRect(type, i);
-        ctx.fillStyle = theme.accent; ctx.globalAlpha = 0.16; ctx.fillRect(rc.x, rc.y, rc.w, rc.h); ctx.globalAlpha = 1;
-      }
-    }
+    ctx.restore();
     drawPiece(p, boardX + g.c0 * cell, boardY + g.r0 * cell, cell, 0.35);
   }
   ctx.save();
